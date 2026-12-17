@@ -35,11 +35,16 @@ async function telegram(method, payload) {
   return data.result;
 }
 
+const idList = (value) => (value || '').split(',').map((s) => s.trim()).filter(Boolean);
+
 const handleUpdate = createBot({
   telegram,
   ask: createAI(providers),
   systemPrompt: env.SYSTEM_PROMPT,
-  allowedIds: (env.ALLOWED_USER_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
+  allowedIds: idList(env.ALLOWED_USER_IDS),
+  // Chat Automation শুধু এই আইডিগুলোর অ্যাকাউন্টে চলবে
+  ownerIds: idList(env.OWNER_ID || env.ALLOWED_USER_IDS),
+  ownerPrompt: env.BUSINESS_PROMPT,
 });
 
 function validSecret(header) {
@@ -102,7 +107,7 @@ async function registerWebhook(attempt = 1) {
     await telegram('setWebhook', {
       url: `${base}/webhook`,
       secret_token: WEBHOOK_SECRET,
-      allowed_updates: ['message'],
+      allowed_updates: ['message', 'business_connection', 'business_message'],
     });
     console.log('webhook set:', `${base}/webhook`);
   } catch (err) {

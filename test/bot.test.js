@@ -138,6 +138,90 @@ test('ব্যক্তিগত বট, রেট লিমিট, গ্র�
   assert.match(tg.sent.at(-1), /লিমিট/);
 });
 
+function business(overrides = {}) {
+  const calls = [];
+  const clock = { t: 1_000_000 };
+  const connection = {
+    id: 'c1', user: { id: 42, first_name: 'Shohan' }, user_chat_id: 42, is_enabled: true, rights: { can_reply: true },
+    ...overrides.connection,
+  };
+  const telegram = async (method, payload) => {
+    calls.push({ method, payload });
+    return method === 'getBusinessConnection' ? connection : true;
+  };
+  const handle = createBot({
+    telegram,
+    ask: overrides.ask || (async () => 'উত্তর'),
+    ownerIds: overrides.ownerIds || ['42'],
+    now: () => clock.t,
+  });
+  let id = 0;
+  const incoming = (text, extra = {}) => handle({
+    update_id: (id += 1),
+    business_message: {
+      business_connection_id: 'c1', chat: { id: 9, type: 'private' }, from: { id: 9 }, text, ...extra,
+    },
+  });
+  const sent = () => calls.filter((c) => c.method === 'sendMessage').map((c) => c.payload);
+  return { incoming, sent, clock };
+}
+
+test('অটোমেশন: অ্যাকাউন্টের হয়ে উত্তর, প্রথমবার AI বলে জানায়', async () => {
+  const b = business();
+  await b.incoming('হাই');
+  await b.incoming('কেমন আছো');
+  assert.equal(b.sent().length, 2);
+  assert.equal(b.sent()[0].business_connection_id, 'c1');
+  assert.equal(b.sent()[0].chat_id, 9);
+  assert.match(b.sent()[0].text, /Shohan-এর AI সহকারী/);
+  assert.equal(b.sent()[1].text, 'উত্তর');
+});
+
+test('অটোমেশন: মালিক লিখলে ১০ মিনিট চুপ, বটের নিজের মেসেজ উপেক্ষা', async () => {
+  const b = business();
+  await b.incoming('আমি আসছি', { from: { id: 42 } });
+  await b.incoming('ঠিক আছে');
+  assert.equal(b.sent().length, 0);
+  b.clock.t += 11 * 60_000;
+  await b.incoming('x', { from: { id: 42 }, sender_business_bot: { id: 1 } });
+  await b.incoming('আছেন?');
+  assert.equal(b.sent().length, 1);
+});
+
+test('অটোমেশন: উত্তর তৈরির সময় মালিক লিখলে বট পাঠায় না', async () => {
+  let release;
+  let started;
+  const asked = new Promise((r) => { started = r; });
+  const b = business({ ask: () => new Promise((r) => { release = r; started(); }) });
+  const pending = b.incoming('প্রশ্ন');
+  await asked;
+  await b.incoming('আমি দেখছি', { from: { id: 42 } });
+  release('দেরিতে আসা উত্তর');
+  await pending;
+  assert.equal(b.sent().length, 0);
+});
+
+test('অটোমেশন: অচেনা অ্যাকাউন্ট, অনুমতি নেই, error, লগইন কোড', async () => {
+  const stranger = business({ ownerIds: ['7'] });
+  await stranger.incoming('হাই');
+  await stranger.incoming('হাই');
+  assert.equal(stranger.sent().length, 1); // শুধু একবার নির্দেশনা, মালিকের চ্যাটে
+  assert.equal(stranger.sent()[0].chat_id, 42);
+  assert.equal(stranger.sent()[0].business_connection_id, undefined);
+
+  const noRight = business({ connection: { rights: {} } });
+  await noRight.incoming('হাই');
+  assert.equal(noRight.sent().length, 0);
+
+  const failing = business({ ask: async () => { throw new AIError('rate_limit', 'x'); } });
+  await failing.incoming('হাই');
+  assert.equal(failing.sent().length, 0);
+
+  const service = business();
+  await service.incoming('code', { chat: { id: 777000, type: 'private' }, from: { id: 777000 } });
+  assert.equal(service.sent().length, 0);
+});
+
 test('বড় উত্তর ভাগ হয়, ইমোজি ভাঙে না', () => {
   const parts = splitMessage('😀'.repeat(3000), 4001);
   assert.ok(parts.every((p) => p.length <= 4001 && p.isWellFormed()));
@@ -200,4 +284,5 @@ test('পুরো সার্ভার: /ping, webhook সুরক্ষা, 
   assert.equal(accepted.status, 200);
   assert.equal((await replied).text, 'ঢাকা');
   assert.equal(calls[0].body.url, 'https://example.onrender.com/webhook');
+  assert.ok(calls[0].body.allowed_updates.includes('business_message'));
 });
