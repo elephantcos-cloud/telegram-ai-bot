@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: telegram-ai-bot
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /ping
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: BOT_TOKEN
+        sync: false
+      - key: AI_API_KEY
+        sync: false
